@@ -23,6 +23,7 @@ import app.swapr.trade.repository.OfferRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -139,6 +140,18 @@ class OfferServiceImplTest {
         .containsExactly("offeredItemIds");
     assertThat(shapeErrors(new OfferRequest(target, null, null))).extracting(FieldError::field)
         .containsExactly("offeredItemIds");
+  }
+
+  @Test
+  void flagsNullIdsOnTheFieldHoldingThem() {
+    List<UUID> offeredWithNull = new ArrayList<>(ids(1));
+    offeredWithNull.add(null);
+    List<UUID> additionalWithNull = new ArrayList<>();
+    additionalWithNull.add(null);
+
+    assertThat(shapeErrors(new OfferRequest(target, offeredWithNull, additionalWithNull)))
+        .containsExactly(new FieldError("offeredItemIds", "must not contain a null ID"),
+            new FieldError("additionalItemIds", "must not contain a null ID"));
   }
 
   @Test
@@ -282,7 +295,7 @@ class OfferServiceImplTest {
     Offer older = pendingOffer(caller, owner, NOW.minusSeconds(10));
     when(offerRepository.sentFirstPage(eq(caller), any(Pageable.class))).thenReturn(List.of(newest, older));
 
-    OfferPage page = offerService.sent(caller, null, 1);
+    OfferPage page = offerService.sent(caller, null, "1");
 
     assertThat(page.items()).extracting(OfferResponse::id).containsExactly(newest.id());
     assertThat(page.nextCursor()).isNotNull();
@@ -293,11 +306,11 @@ class OfferServiceImplTest {
     Offer newest = pendingOffer(caller, owner, NOW);
     Offer older = pendingOffer(caller, owner, NOW.minusSeconds(10));
     when(offerRepository.sentFirstPage(eq(caller), any(Pageable.class))).thenReturn(List.of(newest, older));
-    String cursor = offerService.sent(caller, null, 1).nextCursor();
+    String cursor = offerService.sent(caller, null, "1").nextCursor();
     when(offerRepository.sentPageAfter(eq(caller), eq(newest.createdAt()), eq(newest.id()),
         any(Pageable.class))).thenReturn(List.of(older));
 
-    OfferPage page = offerService.sent(caller, cursor, 1);
+    OfferPage page = offerService.sent(caller, cursor, "1");
 
     assertThat(page.items()).extracting(OfferResponse::id).containsExactly(older.id());
     assertThat(page.nextCursor()).isNull();
@@ -321,20 +334,23 @@ class OfferServiceImplTest {
     Offer newest = pendingOffer(caller, owner, NOW);
     Offer older = pendingOffer(caller, owner, NOW.minusSeconds(10));
     when(offerRepository.receivedFirstPage(eq(owner), any(Pageable.class))).thenReturn(List.of(newest, older));
-    String cursor = offerService.received(owner, null, 1).nextCursor();
+    String cursor = offerService.received(owner, null, "1").nextCursor();
     when(offerRepository.receivedPageAfter(eq(owner), eq(newest.createdAt()), eq(newest.id()),
         any(Pageable.class))).thenReturn(List.of(older));
 
-    assertThat(offerService.received(owner, cursor, 1).items()).extracting(OfferResponse::id)
+    assertThat(offerService.received(owner, cursor, "1").items()).extracting(OfferResponse::id)
         .containsExactly(older.id());
   }
 
   @Test
   void badLimitAndBadCursorAreFieldErrors() {
-    assertThatThrownBy(() -> offerService.sent(caller, "not-a-cursor", 51))
+    assertThatThrownBy(() -> offerService.sent(caller, "not-a-cursor", "51"))
         .isInstanceOfSatisfying(ValidationException.class, e -> assertThat(e.errors())
             .extracting(FieldError::field).containsExactly("limit", "cursor"));
-    assertThatThrownBy(() -> offerService.received(caller, null, 0)).isInstanceOf(ValidationException.class);
+    assertThatThrownBy(() -> offerService.received(caller, null, "0")).isInstanceOf(ValidationException.class);
+    assertThatThrownBy(() -> offerService.received(caller, null, "abc"))
+        .isInstanceOfSatisfying(ValidationException.class, e -> assertThat(e.errors())
+            .containsExactly(new FieldError("limit", "must be a whole number from 1 to 50")));
   }
 
   @Test

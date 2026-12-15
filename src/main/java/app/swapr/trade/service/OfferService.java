@@ -21,10 +21,10 @@ public interface OfferService {
   OfferResponse get(UUID callerId, UUID offerId) throws NotFoundException;
 
   /** Returns a page of the offers the caller made, newest first. */
-  OfferPage sent(UUID callerId, String cursor, Integer limit) throws ValidationException;
+  OfferPage sent(UUID callerId, String cursor, String limit) throws ValidationException;
 
   /** Returns a page of the offers the caller received, newest first. */
-  OfferPage received(UUID callerId, String cursor, Integer limit) throws ValidationException;
+  OfferPage received(UUID callerId, String cursor, String limit) throws ValidationException;
 
   /** Withdraws a pending offer on behalf of its offerer. */
   OfferResponse withdraw(UUID callerId, UUID offerId) throws NotFoundException, ForbiddenException, ConflictException;

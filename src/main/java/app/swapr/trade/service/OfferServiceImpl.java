@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -36,7 +37,9 @@ class OfferServiceImpl implements OfferService {
   private static final int MIN_OFFERED = 1;
   private static final int MAX_OFFERED = 5;
   private static final int MAX_ADDITIONAL = 4;
+  private static final String NULL_ID = "must not contain a null ID";
   private static final int DEFAULT_LIMIT = 20;
+  private static final int MIN_LIMIT = 1;
   private static final int MAX_LIMIT = 50;
   private static final String CURSOR_SEPARATOR = "|";
   private static final String ALREADY_PENDING = "You already have a pending offer for this listing.";
@@ -95,7 +98,7 @@ class OfferServiceImpl implements OfferService {
 
   @Override
   @Transactional(readOnly = true)
-  public OfferPage sent(UUID callerId, String cursor, Integer limit) throws ValidationException {
+  public OfferPage sent(UUID callerId, String cursor, String limit) throws ValidationException {
     return page(callerId, cursor, limit, offerRepository::sentFirstPage,
         (position, window) -> offerRepository.sentPageAfter(callerId, position.createdAt(), position.id(),
             window));
@@ -103,7 +106,7 @@ class OfferServiceImpl implements OfferService {
 
   @Override
   @Transactional(readOnly = true)
-  public OfferPage received(UUID callerId, String cursor, Integer limit) throws ValidationException {
+  public OfferPage received(UUID callerId, String cursor, String limit) throws ValidationException {
     return page(callerId, cursor, limit, offerRepository::receivedFirstPage,
         (position, window) -> offerRepository.receivedPageAfter(callerId, position.createdAt(), position.id(),
             window));
@@ -157,6 +160,12 @@ class OfferServiceImpl implements OfferService {
     if (additional.size() > MAX_ADDITIONAL) {
       errors.add(new FieldError("additionalItemIds", "must have at most " + MAX_ADDITIONAL + " items"));
     }
+    if (offered.stream().anyMatch(Objects::isNull)) {
+      errors.add(new FieldError("offeredItemIds", NULL_ID));
+    }
+    if (additional.stream().anyMatch(Objects::isNull)) {
+      errors.add(new FieldError("additionalItemIds", NULL_ID));
+    }
     if (repeatsAnId(offered, seen)) {
       errors.add(new FieldError("offeredItemIds", "must not repeat an ID used elsewhere in the request"));
     }
@@ -171,18 +180,26 @@ class OfferServiceImpl implements OfferService {
   private static boolean repeatsAnId(List<UUID> ids, Set<UUID> seen) {
     boolean repeated = false;
     for (UUID id : ids) {
-      repeated |= !seen.add(id);
+      repeated |= id != null && !seen.add(id);
     }
     return repeated;
   }
 
-  private OfferPage page(UUID callerId, String cursor, Integer limit,
+  private static int parseLimit(String limit) {
+    try {
+      return Integer.parseInt(limit);
+    } catch (NumberFormatException e) {
+      return MIN_LIMIT - 1;
+    }
+  }
+
+  private OfferPage page(UUID callerId, String cursor, String limit,
       BiFunction<UUID, PageRequest, List<Offer>> firstPage,
       BiFunction<Position, PageRequest, List<Offer>> pageAfter) throws ValidationException {
-    int size = limit == null ? DEFAULT_LIMIT : limit;
+    int size = limit == null ? DEFAULT_LIMIT : parseLimit(limit);
     List<FieldError> errors = new ArrayList<>();
-    if (size < 1 || size > MAX_LIMIT) {
-      errors.add(new FieldError("limit", "must be a whole number from 1 to " + MAX_LIMIT));
+    if (size < MIN_LIMIT || size > MAX_LIMIT) {
+      errors.add(new FieldError("limit", "must be a whole number from " + MIN_LIMIT + " to " + MAX_LIMIT));
     }
     Optional<Position> after = cursor == null ? Optional.empty() : Position.decode(cursor);
     if (cursor != null && after.isEmpty()) {

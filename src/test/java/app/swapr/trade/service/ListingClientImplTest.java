@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withNoContent;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withResourceNotFound;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
@@ -79,11 +80,16 @@ class ListingClientImplTest {
   }
 
   @Test
-  void connectionFailureAndEmptyBodyBecomeUnavailable() {
+  void connectionFailureEmptyBodyAndMissingOwnerBecomeUnavailable() {
     server.expect(requestTo("http://listing-service/v1/listings/" + listingId))
         .andRespond(request -> {
           throw new IOException("timed out");
         });
+    assertThatThrownBy(() -> listingClient.availableOwner("caller-token", listingId))
+        .isInstanceOf(ListingServiceUnavailableException.class);
+
+    server.reset();
+    server.expect(requestTo("http://listing-service/v1/listings/" + listingId)).andRespond(withNoContent());
     assertThatThrownBy(() -> listingClient.availableOwner("caller-token", listingId))
         .isInstanceOf(ListingServiceUnavailableException.class);
 

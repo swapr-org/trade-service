@@ -41,13 +41,13 @@ class OfferController {
 
   @GetMapping("/sent")
   OfferPage sent(@AuthenticationPrincipal Jwt jwt, @RequestParam(required = false) String cursor,
-      @RequestParam(required = false) Integer limit) throws ValidationException {
+      @RequestParam(required = false) String limit) throws ValidationException {
     return offerService.sent(userId(jwt), cursor, limit);
   }
 
   @GetMapping("/received")
   OfferPage received(@AuthenticationPrincipal Jwt jwt, @RequestParam(required = false) String cursor,
-      @RequestParam(required = false) Integer limit) throws ValidationException {
+      @RequestParam(required = false) String limit) throws ValidationException {
     return offerService.received(userId(jwt), cursor, limit);
   }
 

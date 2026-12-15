@@ -31,10 +31,7 @@ class ListingClientImpl implements ListingClient {
           .header(HttpHeaders.AUTHORIZATION, "Bearer " + bearerToken)
           .retrieve()
           .body(ListingSummary.class);
-      if (listing == null) {
-        return Optional.empty();
-      }
-      if (listing.ownerId() == null) {
+      if (listing == null || listing.ownerId() == null) {
         throw new ListingServiceUnavailableException(UNAVAILABLE);
       }
       boolean available = listing.status() == null || AVAILABLE.equals(listing.status());
