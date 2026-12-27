@@ -10,7 +10,7 @@ import app.swapr.trade.exception.NotFoundException;
 import app.swapr.trade.exception.ValidationException;
 import java.util.UUID;
 
-/** Makes, shows and withdraws offers. */
+/** Makes, shows and settles offers. */
 public interface OfferService {
 
   /** Checks every item with listing-service and stores a pending offer. */
@@ -28,6 +28,16 @@ public interface OfferService {
 
   /** Withdraws a pending offer on behalf of its offerer. */
   OfferResponse withdraw(UUID callerId, UUID offerId) throws NotFoundException, ForbiddenException, ConflictException;
+
+  /**
+   * Accepts a pending offer on behalf of its recipient, trading every item and cancelling the other pending offers
+   * that hold any of them.
+   */
+  OfferResponse accept(UUID callerId, UUID offerId)
+      throws NotFoundException, ForbiddenException, ConflictException, ListingServiceUnavailableException;
+
+  /** Declines a pending offer on behalf of its recipient. */
+  OfferResponse decline(UUID callerId, UUID offerId) throws NotFoundException, ForbiddenException, ConflictException;
 
   /** Deletes every offer where the user is the offerer or the recipient. */
   void deleteAllForUser(UUID userId);

@@ -74,6 +74,30 @@ public class Offer {
     updatedAt = now;
   }
 
+  /** Marks the offer accepted. */
+  public void accept(Instant now) {
+    status = OfferStatus.ACCEPTED;
+    updatedAt = now;
+  }
+
+  /** Marks the offer cancelled. */
+  public void cancel(Instant now) {
+    status = OfferStatus.CANCELLED;
+    updatedAt = now;
+  }
+
+  /** Marks the offer invalid. */
+  public void invalidate(Instant now) {
+    status = OfferStatus.INVALID;
+    updatedAt = now;
+  }
+
+  /** Marks the offer declined. */
+  public void decline(Instant now) {
+    status = OfferStatus.DECLINED;
+    updatedAt = now;
+  }
+
   /** Returns the offer ID. */
   public UUID id() {
     return id;
@@ -107,6 +131,11 @@ public class Offer {
   /** Returns when the offer last changed. */
   public Instant updatedAt() {
     return updatedAt;
+  }
+
+  /** Returns every item ID, in stored order. */
+  public List<UUID> itemIds() {
+    return items.stream().map(OfferItem::itemId).toList();
   }
 
   /** Returns the item IDs on one side, in stored order. */

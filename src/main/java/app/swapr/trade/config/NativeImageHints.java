@@ -4,6 +4,8 @@ import app.swapr.trade.dto.ListingSummary;
 import app.swapr.trade.dto.OfferPage;
 import app.swapr.trade.dto.OfferRequest;
 import app.swapr.trade.dto.OfferResponse;
+import app.swapr.trade.dto.TradeRefusal;
+import app.swapr.trade.dto.TradeRequest;
 import app.swapr.trade.exception.FieldError;
 import app.swapr.trade.model.OfferItemSide;
 import app.swapr.trade.model.OfferStatus;
@@ -23,6 +25,6 @@ class NativeImageHints implements RuntimeHintsRegistrar {
     hints.reflection().registerType(UUID[].class);
     new BindingReflectionHintsRegistrar().registerReflectionHints(hints.reflection(),
         FieldError.class, OfferRequest.class, OfferResponse.class, OfferPage.class, ListingSummary.class,
-        OfferStatus.class, OfferItemSide.class);
+        TradeRequest.class, TradeRefusal.class, OfferStatus.class, OfferItemSide.class);
   }
 }

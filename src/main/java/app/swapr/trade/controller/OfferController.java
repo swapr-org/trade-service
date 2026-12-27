@@ -62,6 +62,18 @@ class OfferController {
     return offerService.withdraw(userId(jwt), id);
   }
 
+  @PostMapping("/{id}/accept")
+  OfferResponse accept(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id)
+      throws NotFoundException, ForbiddenException, ConflictException, ListingServiceUnavailableException {
+    return offerService.accept(userId(jwt), id);
+  }
+
+  @PostMapping("/{id}/decline")
+  OfferResponse decline(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id)
+      throws NotFoundException, ForbiddenException, ConflictException {
+    return offerService.decline(userId(jwt), id);
+  }
+
   private static UUID userId(Jwt jwt) {
     return UUID.fromString(jwt.getSubject());
   }
