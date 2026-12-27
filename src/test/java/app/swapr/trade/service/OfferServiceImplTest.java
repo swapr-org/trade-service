@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import app.swapr.trade.dto.CancelOffersRequest;
 import app.swapr.trade.dto.OfferPage;
 import app.swapr.trade.dto.OfferRequest;
 import app.swapr.trade.dto.OfferResponse;
@@ -26,6 +27,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -395,6 +397,33 @@ class OfferServiceImplTest {
     assertThat(List.of(first, second)).extracting(Offer::status).containsOnly(OfferStatus.CANCELLED);
     assertThat(List.of(first, second)).extracting(Offer::updatedAt).containsOnly(NOW);
     assertThat(offer.status()).isEqualTo(OfferStatus.ACCEPTED);
+  }
+
+  @Test
+  void cancelsEveryPendingOfferHoldingTheGivenItems() {
+    List<UUID> itemIds = ids(2);
+    Offer first = pendingOffer(caller, owner, NOW.minusSeconds(30));
+    Offer second = pendingOffer(owner, caller, NOW.minusSeconds(20));
+    when(offerRepository.findPendingWithItemsForUpdate(itemIds)).thenReturn(List.of(first, second));
+
+    offerService.cancelForItems(new CancelOffersRequest(itemIds));
+
+    assertThat(List.of(first, second)).extracting(Offer::status).containsOnly(OfferStatus.CANCELLED);
+    assertThat(List.of(first, second)).extracting(Offer::updatedAt).containsOnly(NOW);
+  }
+
+  @Test
+  void missingEmptyOrNullItemIdsAreFieldErrorsAndTouchNoOffer() {
+    assertCancelError(null, "must have at least one item");
+    assertCancelError(List.of(), "must have at least one item");
+    assertCancelError(Arrays.asList(UUID.randomUUID(), null), "must not contain a null ID");
+    verifyNoInteractions(offerRepository);
+  }
+
+  private void assertCancelError(List<UUID> itemIds, String message) {
+    assertThatThrownBy(() -> offerService.cancelForItems(new CancelOffersRequest(itemIds)))
+        .isInstanceOfSatisfying(ValidationException.class,
+            e -> assertThat(e.errors()).containsExactly(new FieldError("itemIds", message)));
   }
 
   @Test

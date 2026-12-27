@@ -1,5 +1,6 @@
 package app.swapr.trade.service;
 
+import app.swapr.trade.dto.CancelOffersRequest;
 import app.swapr.trade.dto.OfferPage;
 import app.swapr.trade.dto.OfferRequest;
 import app.swapr.trade.dto.OfferResponse;
@@ -38,6 +39,9 @@ public interface OfferService {
 
   /** Declines a pending offer on behalf of its recipient. */
   OfferResponse decline(UUID callerId, UUID offerId) throws NotFoundException, ForbiddenException, ConflictException;
+
+  /** Cancels every pending offer that holds any of the items, on either side. */
+  void cancelForItems(CancelOffersRequest request) throws ValidationException;
 
   /** Deletes every offer where the user is the offerer or the recipient. */
   void deleteAllForUser(UUID userId);

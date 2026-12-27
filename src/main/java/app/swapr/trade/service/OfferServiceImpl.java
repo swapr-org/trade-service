@@ -1,5 +1,6 @@
 package app.swapr.trade.service;
 
+import app.swapr.trade.dto.CancelOffersRequest;
 import app.swapr.trade.dto.OfferPage;
 import app.swapr.trade.dto.OfferRequest;
 import app.swapr.trade.dto.OfferResponse;
@@ -155,6 +156,12 @@ class OfferServiceImpl implements OfferService {
   }
 
   @Override
+  public void cancelForItems(CancelOffersRequest request) throws ValidationException {
+    validateItemIds(request.itemIds());
+    cancelPendingOffers(request.itemIds(), clock.instant());
+  }
+
+  @Override
   public void deleteAllForUser(UUID userId) {
     offerRepository.deleteAllForUser(userId);
   }
@@ -222,6 +229,15 @@ class OfferServiceImpl implements OfferService {
     }
     if (!errors.isEmpty()) {
       throw new ValidationException(errors);
+    }
+  }
+
+  private static void validateItemIds(List<UUID> itemIds) throws ValidationException {
+    if (itemIds == null || itemIds.isEmpty()) {
+      throw new ValidationException(List.of(new FieldError("itemIds", "must have at least one item")));
+    }
+    if (itemIds.stream().anyMatch(Objects::isNull)) {
+      throw new ValidationException(List.of(new FieldError("itemIds", NULL_ID)));
     }
   }
 
