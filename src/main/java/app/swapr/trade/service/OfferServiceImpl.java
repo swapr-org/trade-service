@@ -115,7 +115,7 @@ class OfferServiceImpl implements OfferService {
   @Override
   public OfferResponse withdraw(UUID callerId, UUID offerId)
       throws NotFoundException, ForbiddenException, ConflictException {
-    Offer offer = offerRepository.findById(offerId).orElseThrow(() -> new NotFoundException(NOT_FOUND));
+    Offer offer = lockOffer(offerId);
     if (callerId.equals(offer.recipientId())) {
       throw new ForbiddenException("Only the user who made an offer can withdraw it.");
     }
@@ -130,8 +130,56 @@ class OfferServiceImpl implements OfferService {
   }
 
   @Override
+  @Transactional(noRollbackFor = ConflictException.class)
+  public OfferResponse accept(UUID callerId, UUID offerId)
+      throws NotFoundException, ForbiddenException, ConflictException, ListingServiceUnavailableException {
+    Offer offer = lockPendingOfferForRecipient(callerId, offerId);
+    List<UUID> itemIds = offer.itemIds();
+    List<UUID> unavailable = listingClient.trade(offer.id(), itemIds);
+    Instant now = clock.instant();
+    if (!unavailable.isEmpty()) {
+      offer.invalidate(now);
+      throw new ConflictException("Some items are no longer available.", unavailable);
+    }
+    offer.accept(now);
+    cancelPendingOffers(itemIds, now);
+    return OfferResponse.from(offerRepository.save(offer));
+  }
+
+  @Override
+  public OfferResponse decline(UUID callerId, UUID offerId)
+      throws NotFoundException, ForbiddenException, ConflictException {
+    Offer offer = lockPendingOfferForRecipient(callerId, offerId);
+    offer.decline(clock.instant());
+    return OfferResponse.from(offerRepository.save(offer));
+  }
+
+  @Override
   public void deleteAllForUser(UUID userId) {
     offerRepository.deleteAllForUser(userId);
+  }
+
+  private Offer lockOffer(UUID offerId) throws NotFoundException {
+    return offerRepository.findByIdForUpdate(offerId).orElseThrow(() -> new NotFoundException(NOT_FOUND));
+  }
+
+  private Offer lockPendingOfferForRecipient(UUID callerId, UUID offerId)
+      throws NotFoundException, ForbiddenException, ConflictException {
+    Offer offer = lockOffer(offerId);
+    if (callerId.equals(offer.offererId())) {
+      throw new ForbiddenException("Only the owner of the listing can accept or decline an offer.");
+    }
+    if (!callerId.equals(offer.recipientId())) {
+      throw new NotFoundException(NOT_FOUND);
+    }
+    if (offer.status() != OfferStatus.PENDING) {
+      throw new ConflictException("Only a pending offer can be accepted or declined.");
+    }
+    return offer;
+  }
+
+  private void cancelPendingOffers(List<UUID> itemIds, Instant now) {
+    offerRepository.findPendingWithItemsForUpdate(itemIds).forEach(other -> other.cancel(now));
   }
 
   private void collectOffending(String bearerToken, List<UUID> itemIds, UUID requiredOwner,

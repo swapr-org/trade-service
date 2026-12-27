@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import app.swapr.trade.dto.OfferPage;
@@ -18,6 +19,7 @@ import app.swapr.trade.exception.ListingServiceUnavailableException;
 import app.swapr.trade.exception.NotFoundException;
 import app.swapr.trade.exception.ValidationException;
 import app.swapr.trade.model.Offer;
+import app.swapr.trade.model.OfferItemSide;
 import app.swapr.trade.model.OfferStatus;
 import app.swapr.trade.repository.OfferRepository;
 import java.time.Clock;
@@ -251,15 +253,18 @@ class OfferServiceImplTest {
   void unknownOfferIsNotFound() {
     UUID unknown = UUID.randomUUID();
     when(offerRepository.findById(unknown)).thenReturn(Optional.empty());
+    when(offerRepository.findByIdForUpdate(unknown)).thenReturn(Optional.empty());
 
     assertThatThrownBy(() -> offerService.get(caller, unknown)).isInstanceOf(NotFoundException.class);
     assertThatThrownBy(() -> offerService.withdraw(caller, unknown)).isInstanceOf(NotFoundException.class);
+    assertThatThrownBy(() -> offerService.accept(caller, unknown)).isInstanceOf(NotFoundException.class);
+    assertThatThrownBy(() -> offerService.decline(caller, unknown)).isInstanceOf(NotFoundException.class);
   }
 
   @Test
   void offererWithdrawsPendingOffer() {
     Offer offer = pendingOffer(caller, owner, NOW.minusSeconds(60));
-    when(offerRepository.findById(offer.id())).thenReturn(Optional.of(offer));
+    when(offerRepository.findByIdForUpdate(offer.id())).thenReturn(Optional.of(offer));
     when(offerRepository.save(offer)).thenReturn(offer);
 
     OfferResponse response = offerService.withdraw(caller, offer.id());
@@ -272,7 +277,7 @@ class OfferServiceImplTest {
   @Test
   void recipientCannotWithdrawAndStrangerGetsNotFound() {
     Offer offer = pendingOffer(caller, owner, NOW);
-    when(offerRepository.findById(offer.id())).thenReturn(Optional.of(offer));
+    when(offerRepository.findByIdForUpdate(offer.id())).thenReturn(Optional.of(offer));
 
     assertThatThrownBy(() -> offerService.withdraw(owner, offer.id())).isInstanceOf(ForbiddenException.class);
     assertThatThrownBy(() -> offerService.withdraw(UUID.randomUUID(), offer.id()))
@@ -284,9 +289,112 @@ class OfferServiceImplTest {
   void withdrawingNonPendingOfferIsConflict() {
     Offer offer = pendingOffer(caller, owner, NOW);
     offer.withdraw(NOW);
-    when(offerRepository.findById(offer.id())).thenReturn(Optional.of(offer));
+    when(offerRepository.findByIdForUpdate(offer.id())).thenReturn(Optional.of(offer));
 
     assertThatThrownBy(() -> offerService.withdraw(caller, offer.id())).isInstanceOf(ConflictException.class);
+  }
+
+  @Test
+  void recipientDeclinesPendingOfferWithoutCallingListingService() {
+    Offer offer = pendingOffer(caller, owner, NOW.minusSeconds(60));
+    when(offerRepository.findByIdForUpdate(offer.id())).thenReturn(Optional.of(offer));
+    when(offerRepository.save(offer)).thenReturn(offer);
+
+    OfferResponse response = offerService.decline(owner, offer.id());
+
+    assertThat(response.status()).isEqualTo(OfferStatus.DECLINED);
+    assertThat(response.updatedAt()).isEqualTo(NOW);
+    verifyNoInteractions(listingClient);
+  }
+
+  private Offer lockedOffer() {
+    Offer offer = pendingOffer(caller, owner, NOW.minusSeconds(60));
+    when(offerRepository.findByIdForUpdate(offer.id())).thenReturn(Optional.of(offer));
+    return offer;
+  }
+
+  private static List<UUID> allItemIds(Offer offer) {
+    return Stream.concat(offer.itemIds(OfferItemSide.OFFERED).stream(),
+        offer.itemIds(OfferItemSide.REQUESTED).stream()).toList();
+  }
+
+  @Test
+  void offererCannotAcceptOrDeclineAndOthersGetNotFound() {
+    Offer offer = lockedOffer();
+    UUID stranger = UUID.randomUUID();
+
+    assertThatThrownBy(() -> offerService.accept(caller, offer.id())).isInstanceOf(ForbiddenException.class);
+    assertThatThrownBy(() -> offerService.decline(caller, offer.id())).isInstanceOf(ForbiddenException.class);
+    assertThatThrownBy(() -> offerService.accept(stranger, offer.id())).isInstanceOf(NotFoundException.class);
+    assertThatThrownBy(() -> offerService.decline(stranger, offer.id())).isInstanceOf(NotFoundException.class);
+    assertThat(offer.status()).isEqualTo(OfferStatus.PENDING);
+    verifyNoInteractions(listingClient);
+  }
+
+  @Test
+  void offerThatIsNotPendingCannotBeAcceptedOrDeclined() {
+    Offer offer = lockedOffer();
+    offer.decline(NOW);
+
+    assertThatThrownBy(() -> offerService.accept(owner, offer.id()))
+        .isInstanceOfSatisfying(ConflictException.class, e -> assertThat(e.itemIds()).isEmpty());
+    assertThatThrownBy(() -> offerService.decline(owner, offer.id()))
+        .isInstanceOfSatisfying(ConflictException.class, e -> assertThat(e.itemIds()).isEmpty());
+    assertThat(offer.status()).isEqualTo(OfferStatus.DECLINED);
+    verifyNoInteractions(listingClient);
+  }
+
+  @Test
+  void acceptTradesEveryItemUnderTheOfferIdAndAcceptsTheOffer() {
+    Offer offer = lockedOffer();
+    when(offerRepository.save(offer)).thenReturn(offer);
+
+    OfferResponse response = offerService.accept(owner, offer.id());
+
+    assertThat(response.status()).isEqualTo(OfferStatus.ACCEPTED);
+    assertThat(response.updatedAt()).isEqualTo(NOW);
+    verify(listingClient).trade(offer.id(), allItemIds(offer));
+  }
+
+  @Test
+  void unavailableItemsInvalidateTheOfferAndCancelNothing() {
+    Offer offer = lockedOffer();
+    UUID gone = offer.itemIds(OfferItemSide.OFFERED).get(0);
+    when(listingClient.trade(offer.id(), allItemIds(offer))).thenReturn(List.of(gone));
+
+    assertThatThrownBy(() -> offerService.accept(owner, offer.id()))
+        .isInstanceOfSatisfying(ConflictException.class, e -> assertThat(e.itemIds()).containsExactly(gone));
+    assertThat(offer.status()).isEqualTo(OfferStatus.INVALID);
+    assertThat(offer.updatedAt()).isEqualTo(NOW);
+    verify(offerRepository, never()).findPendingWithItemsForUpdate(any());
+  }
+
+  @Test
+  void listingServiceFailureLeavesTheOfferPending() {
+    Offer offer = lockedOffer();
+    when(listingClient.trade(offer.id(), allItemIds(offer)))
+        .thenThrow(new ListingServiceUnavailableException("down"));
+
+    assertThatThrownBy(() -> offerService.accept(owner, offer.id()))
+        .isInstanceOf(ListingServiceUnavailableException.class);
+    assertThat(offer.status()).isEqualTo(OfferStatus.PENDING);
+    assertThat(offer.updatedAt()).isEqualTo(NOW.minusSeconds(60));
+    verify(offerRepository, never()).findPendingWithItemsForUpdate(any());
+  }
+
+  @Test
+  void acceptCancelsEveryOtherPendingOfferHoldingTradedItems() {
+    Offer offer = lockedOffer();
+    Offer first = pendingOffer(caller, owner, NOW.minusSeconds(30));
+    Offer second = pendingOffer(owner, caller, NOW.minusSeconds(20));
+    when(offerRepository.findPendingWithItemsForUpdate(allItemIds(offer))).thenReturn(List.of(first, second));
+    when(offerRepository.save(offer)).thenReturn(offer);
+
+    offerService.accept(owner, offer.id());
+
+    assertThat(List.of(first, second)).extracting(Offer::status).containsOnly(OfferStatus.CANCELLED);
+    assertThat(List.of(first, second)).extracting(Offer::updatedAt).containsOnly(NOW);
+    assertThat(offer.status()).isEqualTo(OfferStatus.ACCEPTED);
   }
 
   @Test
