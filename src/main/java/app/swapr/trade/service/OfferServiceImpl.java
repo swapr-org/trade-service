@@ -49,13 +49,15 @@ class OfferServiceImpl implements OfferService {
 
   private final OfferRepository offerRepository;
   private final ListingClient listingClient;
+  private final OfferMessages offerMessages;
   private final Clock clock;
   private final Environment environment;
 
-  OfferServiceImpl(OfferRepository offerRepository, ListingClient listingClient, Clock clock,
-      Environment environment) {
+  OfferServiceImpl(OfferRepository offerRepository, ListingClient listingClient, OfferMessages offerMessages,
+      Clock clock, Environment environment) {
     this.offerRepository = offerRepository;
     this.listingClient = listingClient;
+    this.offerMessages = offerMessages;
     this.clock = clock;
     this.environment = environment;
   }
@@ -84,11 +86,14 @@ class OfferServiceImpl implements OfferService {
     }
     Instant now = clock.instant();
     Offer offer = Offer.pending(UUID.randomUUID(), callerId, recipientId, listingId, offered, additional, now);
+    Offer saved;
     try {
-      return OfferResponse.from(offerRepository.saveAndFlush(offer));
+      saved = offerRepository.saveAndFlush(offer);
     } catch (DataIntegrityViolationException e) {
       throw new ConflictException(ALREADY_PENDING);
     }
+    offerMessages.postCommitted(saved);
+    return OfferResponse.from(saved);
   }
 
   @Override
@@ -131,6 +136,7 @@ class OfferServiceImpl implements OfferService {
       throw new ConflictException("Only a pending offer can be withdrawn.");
     }
     offer.withdraw(clock.instant());
+    offerMessages.postAfterCommit(offer);
     return OfferResponse.from(offerRepository.save(offer));
   }
 
@@ -144,9 +150,11 @@ class OfferServiceImpl implements OfferService {
     Instant now = clock.instant();
     if (!unavailable.isEmpty()) {
       offer.invalidate(now);
+      offerMessages.postAfterCommit(offer);
       throw new ConflictException("Some items are no longer available.", unavailable);
     }
     offer.accept(now);
+    offerMessages.postAfterCommit(offer);
     cancelPendingOffers(itemIds, now);
     return OfferResponse.from(offerRepository.save(offer));
   }
@@ -156,6 +164,7 @@ class OfferServiceImpl implements OfferService {
       throws NotFoundException, ForbiddenException, ConflictException {
     Offer offer = lockPendingOfferForRecipient(callerId, offerId);
     offer.decline(clock.instant());
+    offerMessages.postAfterCommit(offer);
     return OfferResponse.from(offerRepository.save(offer));
   }
 
@@ -193,7 +202,10 @@ class OfferServiceImpl implements OfferService {
   }
 
   private void cancelPendingOffers(List<UUID> itemIds, Instant now) {
-    offerRepository.findPendingWithItemsForUpdate(itemIds).forEach(other -> other.cancel(now));
+    offerRepository.findPendingWithItemsForUpdate(itemIds).forEach(other -> {
+      other.cancel(now);
+      offerMessages.postAfterCommit(other);
+    });
   }
 
   private void collectOffending(String bearerToken, List<UUID> itemIds, UUID requiredOwner,
