@@ -43,6 +43,9 @@ public interface OfferService {
   /** Cancels every pending offer that holds any of the items, on either side. */
   void cancelForItems(CancelOffersRequest request) throws ValidationException;
 
-  /** Deletes every offer where the user is the offerer or the recipient. */
-  void deleteAllForUser(UUID userId);
+  /**
+   * Deletes every offer where the user is the offerer or the recipient. Works only under the {@code qa} profile, and
+   * throws {@link NotFoundException} otherwise.
+   */
+  void deleteAllForUser(UUID userId) throws NotFoundException;
 }
