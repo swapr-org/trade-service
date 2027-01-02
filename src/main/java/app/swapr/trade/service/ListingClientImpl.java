@@ -29,8 +29,8 @@ class ListingClientImpl implements ListingClient {
   private final RestClient restClient;
   private final String internalToken;
 
-  ListingClientImpl(RestClient restClient, @Value("${swapr.internal-token}") String internalToken) {
-    this.restClient = restClient;
+  ListingClientImpl(RestClient listingServiceClient, @Value("${swapr.internal-token}") String internalToken) {
+    this.restClient = listingServiceClient;
     this.internalToken = internalToken;
   }
 

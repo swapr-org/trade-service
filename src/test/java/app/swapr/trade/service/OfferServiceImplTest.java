@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -13,6 +15,7 @@ import app.swapr.trade.dto.CancelOffersRequest;
 import app.swapr.trade.dto.OfferPage;
 import app.swapr.trade.dto.OfferRequest;
 import app.swapr.trade.dto.OfferResponse;
+import app.swapr.trade.dto.SystemMessageRequest;
 import app.swapr.trade.exception.ConflictException;
 import app.swapr.trade.exception.FieldError;
 import app.swapr.trade.exception.ForbiddenException;
@@ -31,7 +34,10 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -43,6 +49,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Pageable;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionSynchronizationUtils;
+import org.springframework.web.client.RestClientException;
 
 @ExtendWith(MockitoExtension.class)
 class OfferServiceImplTest {
@@ -59,14 +68,44 @@ class OfferServiceImplTest {
   @Mock
   private ListingClient listingClient;
 
+  @Mock
+  private ChatClient chatClient;
+
   private final MockEnvironment environment = new MockEnvironment();
+  private boolean executorShutDown;
 
   private OfferService offerService;
 
   @BeforeEach
   void setUp() {
-    offerService = new OfferServiceImpl(offerRepository, listingClient, Clock.fixed(NOW, ZoneOffset.UTC),
-        environment);
+    Executor callingThread = task -> {
+      if (executorShutDown) {
+        throw new RejectedExecutionException("shut down");
+      }
+      task.run();
+    };
+    offerService = new OfferServiceImpl(offerRepository, listingClient, new OfferMessages(chatClient, callingThread),
+        Clock.fixed(NOW, ZoneOffset.UTC), environment);
+    TransactionSynchronizationManager.initSynchronization();
+  }
+
+  @AfterEach
+  void tearDown() {
+    TransactionSynchronizationManager.clearSynchronization();
+  }
+
+  private static void commit() {
+    TransactionSynchronizationUtils.triggerAfterCommit();
+  }
+
+  private static SystemMessageRequest message(Offer offer, String body) {
+    return new SystemMessageRequest(offer.listingId(), offer.recipientId(), offer.offererId(), offer.id(), body);
+  }
+
+  private List<SystemMessageRequest> posted() {
+    ArgumentCaptor<SystemMessageRequest> messages = ArgumentCaptor.forClass(SystemMessageRequest.class);
+    verify(chatClient, atLeast(0)).postSystemMessage(messages.capture());
+    return messages.getAllValues();
   }
 
   private static List<UUID> ids(int count) {
@@ -513,5 +552,128 @@ class OfferServiceImplTest {
     assertThatThrownBy(() -> offerService.deleteAllForUser(caller)).isInstanceOf(NotFoundException.class);
 
     verifyNoInteractions(offerRepository);
+  }
+
+  private OfferResponse createOffer() {
+    List<UUID> offered = ids(1);
+    available(target, owner);
+    available(offered.get(0), caller);
+    when(offerRepository.saveAndFlush(any(Offer.class))).thenAnswer(call -> call.getArgument(0));
+    return offerService.create(caller, TOKEN, new OfferRequest(target, offered, null));
+  }
+
+  @Test
+  void createPostsTheMadeMessageOnceTheSaveReturns() {
+    OfferResponse made = createOffer();
+
+    assertThat(posted()).containsExactly(
+        new SystemMessageRequest(target, owner, caller, made.id(), "Offer made."));
+  }
+
+  @Test
+  void withdrawPostsTheWithdrawnMessageOnlyAfterTheCommit() {
+    Offer offer = lockedOffer();
+    when(offerRepository.save(offer)).thenReturn(offer);
+
+    offerService.withdraw(caller, offer.id());
+
+    assertThat(posted()).isEmpty();
+    commit();
+    assertThat(posted()).containsExactly(message(offer, "Offer withdrawn."));
+  }
+
+  @Test
+  void declinePostsTheDeclinedMessage() {
+    Offer offer = lockedOffer();
+    when(offerRepository.save(offer)).thenReturn(offer);
+
+    offerService.decline(owner, offer.id());
+    commit();
+
+    assertThat(posted()).containsExactly(message(offer, "Offer declined."));
+  }
+
+  @Test
+  void acceptPostsTheAcceptedMessageAndOnePerOfferItCancels() {
+    Offer offer = lockedOffer();
+    Offer first = pendingOffer(UUID.randomUUID(), owner, NOW);
+    Offer second = pendingOffer(owner, caller, NOW);
+    when(offerRepository.findPendingWithItemsForUpdate(allItemIds(offer))).thenReturn(List.of(first, second));
+    when(offerRepository.save(offer)).thenReturn(offer);
+
+    offerService.accept(owner, offer.id());
+    commit();
+
+    String cancelled = "Offer cancelled because an item is no longer available.";
+    assertThat(posted()).containsExactlyInAnyOrder(message(offer, "Offer accepted."),
+        message(first, cancelled), message(second, cancelled));
+  }
+
+  @Test
+  void acceptOfUnavailableItemsPostsTheInvalidMessage() {
+    Offer offer = lockedOffer();
+    when(listingClient.trade(offer.id(), allItemIds(offer))).thenReturn(List.of(target));
+
+    assertThatThrownBy(() -> offerService.accept(owner, offer.id())).isInstanceOf(ConflictException.class);
+    commit();
+
+    assertThat(posted())
+        .containsExactly(message(offer, "Offer is no longer valid because an item is no longer available."));
+  }
+
+  @Test
+  void cancellingForItemsPostsOneMessagePerCancelledOffer() {
+    List<UUID> itemIds = ids(1);
+    Offer first = pendingOffer(caller, owner, NOW);
+    Offer second = pendingOffer(owner, caller, NOW);
+    when(offerRepository.findPendingWithItemsForUpdate(itemIds))
+        .thenReturn(List.of(first, second))
+        .thenReturn(List.of());
+
+    offerService.cancelForItems(new CancelOffersRequest(itemIds));
+    offerService.cancelForItems(new CancelOffersRequest(itemIds));
+    commit();
+
+    String cancelled = "Offer cancelled because an item is no longer available.";
+    assertThat(posted()).containsExactly(message(first, cancelled), message(second, cancelled));
+  }
+
+  @Test
+  void refusedActionsPostNothing() {
+    Offer offer = lockedOffer();
+    offer.decline(NOW);
+
+    assertThatThrownBy(() -> offerService.withdraw(caller, offer.id())).isInstanceOf(ConflictException.class);
+    assertThatThrownBy(() -> offerService.accept(owner, offer.id())).isInstanceOf(ConflictException.class);
+    assertThatThrownBy(() -> offerService.decline(caller, offer.id())).isInstanceOf(ForbiddenException.class);
+    commit();
+
+    verifyNoInteractions(chatClient);
+  }
+
+  @Test
+  void offerChangesSucceedWhenPostingFails() {
+    doThrow(new RestClientException("down")).when(chatClient).postSystemMessage(any());
+    Offer offer = lockedOffer();
+    when(offerRepository.save(offer)).thenReturn(offer);
+
+    assertThat(createOffer().status()).isEqualTo(OfferStatus.PENDING);
+    assertThat(offerService.withdraw(caller, offer.id()).status()).isEqualTo(OfferStatus.WITHDRAWN);
+    commit();
+
+    assertThat(posted()).hasSize(2);
+  }
+
+  @Test
+  void offerChangesSucceedWhenTheMessageCannotBeQueued() {
+    executorShutDown = true;
+    Offer offer = lockedOffer();
+    when(offerRepository.save(offer)).thenReturn(offer);
+
+    assertThat(createOffer().status()).isEqualTo(OfferStatus.PENDING);
+    assertThat(offerService.decline(owner, offer.id()).status()).isEqualTo(OfferStatus.DECLINED);
+    commit();
+
+    verifyNoInteractions(chatClient);
   }
 }

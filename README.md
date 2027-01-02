@@ -36,6 +36,7 @@ The unit tests are plain JUnit with Mockito: each test exercises one class and m
 | `SUPABASE_URL` | Supabase project URL, for example `https://<ref>.supabase.co`. The JWT issuer and JWKS address are built from it. | none (`.env` locally) |
 | `INTERNAL_TOKEN` | Shared service-to-service secret for `/internal/**`. Secret. Startup fails when it is empty. | none (`.env` locally) |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated origins allowed to call `/v1/**` from a browser. | none (`.env` locally) |
+| `CHAT_SERVICE_URL` | Base URL of chat-service, where offer activity is posted as system messages. When it is empty, offers still work and no message is posted. | none (`.env` locally) |
 
 YAML holds defaults only and reads every per-environment value from an environment variable, including for local runs. Locally those come from `.env`; in QA and prod they are set in Render. Secrets are never committed.
 
