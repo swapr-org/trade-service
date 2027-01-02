@@ -283,6 +283,8 @@ class OfferServiceImplTest {
 
     assertThatThrownBy(() -> offerService.create(caller, TOKEN, new OfferRequest(target, offered, null)))
         .isInstanceOf(ConflictException.class);
+
+    verifyNoInteractions(chatClient);
   }
 
   @Test
@@ -651,28 +653,46 @@ class OfferServiceImplTest {
     verifyNoInteractions(chatClient);
   }
 
+  private void assertEveryOfferChangeSucceeds() {
+    when(offerRepository.save(any(Offer.class))).thenAnswer(call -> call.getArgument(0));
+    assertThat(createOffer().status()).isEqualTo(OfferStatus.PENDING);
+    assertThat(offerService.withdraw(caller, lockedOffer().id()).status()).isEqualTo(OfferStatus.WITHDRAWN);
+    assertThat(offerService.decline(owner, lockedOffer().id()).status()).isEqualTo(OfferStatus.DECLINED);
+
+    Offer accepted = lockedOffer();
+    Offer cancelledByAccept = pendingOffer(UUID.randomUUID(), owner, NOW);
+    when(offerRepository.findPendingWithItemsForUpdate(allItemIds(accepted))).thenReturn(List.of(cancelledByAccept));
+    assertThat(offerService.accept(owner, accepted.id()).status()).isEqualTo(OfferStatus.ACCEPTED);
+    assertThat(cancelledByAccept.status()).isEqualTo(OfferStatus.CANCELLED);
+
+    Offer invalid = lockedOffer();
+    when(listingClient.trade(invalid.id(), allItemIds(invalid))).thenReturn(List.of(target));
+    assertThatThrownBy(() -> offerService.accept(owner, invalid.id())).isInstanceOf(ConflictException.class);
+    assertThat(invalid.status()).isEqualTo(OfferStatus.INVALID);
+
+    List<UUID> itemIds = ids(1);
+    Offer cancelledForItems = pendingOffer(caller, owner, NOW);
+    when(offerRepository.findPendingWithItemsForUpdate(itemIds)).thenReturn(List.of(cancelledForItems));
+    offerService.cancelForItems(new CancelOffersRequest(itemIds));
+    assertThat(cancelledForItems.status()).isEqualTo(OfferStatus.CANCELLED);
+
+    commit();
+  }
+
   @Test
   void offerChangesSucceedWhenPostingFails() {
     doThrow(new RestClientException("down")).when(chatClient).postSystemMessage(any());
-    Offer offer = lockedOffer();
-    when(offerRepository.save(offer)).thenReturn(offer);
 
-    assertThat(createOffer().status()).isEqualTo(OfferStatus.PENDING);
-    assertThat(offerService.withdraw(caller, offer.id()).status()).isEqualTo(OfferStatus.WITHDRAWN);
-    commit();
+    assertEveryOfferChangeSucceeds();
 
-    assertThat(posted()).hasSize(2);
+    assertThat(posted()).hasSize(7);
   }
 
   @Test
   void offerChangesSucceedWhenTheMessageCannotBeQueued() {
     executorShutDown = true;
-    Offer offer = lockedOffer();
-    when(offerRepository.save(offer)).thenReturn(offer);
 
-    assertThat(createOffer().status()).isEqualTo(OfferStatus.PENDING);
-    assertThat(offerService.decline(owner, offer.id()).status()).isEqualTo(OfferStatus.DECLINED);
-    commit();
+    assertEveryOfferChangeSucceeds();
 
     verifyNoInteractions(chatClient);
   }
