@@ -25,6 +25,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
+import org.springframework.core.env.Environment;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -49,11 +50,14 @@ class OfferServiceImpl implements OfferService {
   private final OfferRepository offerRepository;
   private final ListingClient listingClient;
   private final Clock clock;
+  private final Environment environment;
 
-  OfferServiceImpl(OfferRepository offerRepository, ListingClient listingClient, Clock clock) {
+  OfferServiceImpl(OfferRepository offerRepository, ListingClient listingClient, Clock clock,
+      Environment environment) {
     this.offerRepository = offerRepository;
     this.listingClient = listingClient;
     this.clock = clock;
+    this.environment = environment;
   }
 
   @Override
@@ -162,7 +166,10 @@ class OfferServiceImpl implements OfferService {
   }
 
   @Override
-  public void deleteAllForUser(UUID userId) {
+  public void deleteAllForUser(UUID userId) throws NotFoundException {
+    if (!environment.matchesProfiles("qa")) {
+      throw new NotFoundException("Deleting a user's offers is available only in QA.");
+    }
     offerRepository.deleteAllForUser(userId);
   }
 

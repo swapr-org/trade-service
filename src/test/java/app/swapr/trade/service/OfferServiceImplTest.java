@@ -35,11 +35,14 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Pageable;
+import org.springframework.mock.env.MockEnvironment;
 
 @ExtendWith(MockitoExtension.class)
 class OfferServiceImplTest {
@@ -56,11 +59,14 @@ class OfferServiceImplTest {
   @Mock
   private ListingClient listingClient;
 
+  private final MockEnvironment environment = new MockEnvironment();
+
   private OfferService offerService;
 
   @BeforeEach
   void setUp() {
-    offerService = new OfferServiceImpl(offerRepository, listingClient, Clock.fixed(NOW, ZoneOffset.UTC));
+    offerService = new OfferServiceImpl(offerRepository, listingClient, Clock.fixed(NOW, ZoneOffset.UTC),
+        environment);
   }
 
   private static List<UUID> ids(int count) {
@@ -492,8 +498,20 @@ class OfferServiceImplTest {
 
   @Test
   void deletesEveryOfferForUser() {
+    environment.setActiveProfiles("qa");
+
     offerService.deleteAllForUser(caller);
 
     verify(offerRepository).deleteAllForUser(caller);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"local", "prod"})
+  void refusesToDeleteOffersOutsideQa(String profile) {
+    environment.setActiveProfiles(profile);
+
+    assertThatThrownBy(() -> offerService.deleteAllForUser(caller)).isInstanceOf(NotFoundException.class);
+
+    verifyNoInteractions(offerRepository);
   }
 }
